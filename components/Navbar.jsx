@@ -1,21 +1,40 @@
 "use client";
 
-import React, { useEffect, useState, Suspense } from "react";
+import React, { useEffect, useState, useRef, Suspense } from "react";
 import {
-  Search, Menu, MapPin, Phone, Mail, User as UserIcon, X, ArrowRight,
+  Search,
+  Menu,
+  MapPin,
+  Phone,
+  Mail,
+  User as UserIcon,
+  X,
+  ArrowRight,
+  Clock,
+  Loader2,
 } from "lucide-react";
 import { FaInstagram, FaFacebookF } from "react-icons/fa";
 import CartNavButton from "./CartNavButton";
 import Link from "next/link";
 import { motion, AnimatePresence } from "framer-motion";
-import { usePathname } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
+import axios from "axios";
 import { useAuth } from "../app/contexts/AuthContext";
+
+const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:4000/api";
 
 function NavbarContent() {
   const [isScrolled, setIsScrolled] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [searchQuery, setSearchQuery] = useState("");
+  const [services, setServices] = useState([]);
+  const [loadingServices, setLoadingServices] = useState(false);
+
+  const searchInputRef = useRef(null);
   const { user, loading } = useAuth();
   const pathname = usePathname();
+  const router = useRouter();
 
   useEffect(() => {
     const handleScroll = () => setIsScrolled(window.scrollY > 20);
@@ -23,14 +42,15 @@ function NavbarContent() {
     return () => window.removeEventListener("scroll", handleScroll);
   }, []);
 
-  // Close mobile menu on route change
+  // Close menus on route change
   useEffect(() => {
     setMobileMenuOpen(false);
+    setSearchOpen(false);
   }, [pathname]);
 
-  // Lock body scroll when menu is open
+  // Lock body scroll when mobile menu or search modal is open
   useEffect(() => {
-    if (mobileMenuOpen) {
+    if (mobileMenuOpen || searchOpen) {
       document.body.style.overflow = "hidden";
     } else {
       document.body.style.overflow = "";
@@ -38,14 +58,58 @@ function NavbarContent() {
     return () => {
       document.body.style.overflow = "";
     };
-  }, [mobileMenuOpen]);
+  }, [mobileMenuOpen, searchOpen]);
 
-  // ESC closes menu
+  // Focus search input when opened
   useEffect(() => {
-    const onKey = (e) => e.key === "Escape" && setMobileMenuOpen(false);
+    if (searchOpen) {
+      const t = setTimeout(() => searchInputRef.current?.focus(), 80);
+      if (services.length === 0) {
+        setLoadingServices(true);
+        axios
+          .get(`${API_URL}/services?limit=100`)
+          .then(({ data }) => {
+            const list = Array.isArray(data)
+              ? data
+              : data?.services || data?.data || [];
+            setServices(list);
+          })
+          .catch(() => {})
+          .finally(() => setLoadingServices(false));
+      }
+      return () => clearTimeout(t);
+    }
+  }, [searchOpen, services.length]);
+
+  // ESC closes mobile menu or search
+  useEffect(() => {
+    const onKey = (e) => {
+      if (e.key === "Escape") {
+        setMobileMenuOpen(false);
+        setSearchOpen(false);
+      }
+    };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, []);
+
+  const filteredServices = services.filter((s) => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return true;
+    return (
+      s.title?.toLowerCase().includes(q) ||
+      s.category?.toLowerCase().includes(q) ||
+      s.tagline?.toLowerCase().includes(q) ||
+      s.intro?.toLowerCase().includes(q)
+    );
+  });
+
+  const handleSearchSubmit = (e) => {
+    e.preventDefault();
+    const q = searchQuery.trim();
+    setSearchOpen(false);
+    router.push(q ? `/services?search=${encodeURIComponent(q)}` : "/services");
+  };
 
   const navLinksLeft = [
     { name: "Home", path: "/" },
@@ -137,12 +201,17 @@ function NavbarContent() {
         >
           {/* Left Side */}
           <div className="flex-1 flex items-center justify-start gap-10">
-            <div className="w-9 h-9 md:w-10 md:h-10 rounded-full flex items-center justify-center cursor-pointer hover:bg-white/5 transition-colors duration-300 group">
+            <button
+              type="button"
+              onClick={() => setSearchOpen(true)}
+              aria-label="Search rituals and services"
+              className="w-9 h-9 md:w-10 md:h-10 rounded-full flex items-center justify-center cursor-pointer hover:bg-white/5 transition-colors duration-300 group"
+            >
               <Search
                 size={18}
                 className="text-white group-hover:text-[#9A6B3F] group-hover:scale-110 transition-all duration-300"
               />
-            </div>
+            </button>
 
             <div className="hidden lg:flex gap-8 text-[10px] font-medium tracking-[0.25em] uppercase">
               {navLinksLeft.map((link) => (
@@ -216,6 +285,7 @@ function NavbarContent() {
 
               {/* Hamburger — mobile only */}
               <button
+                type="button"
                 onClick={() => setMobileMenuOpen(true)}
                 className="lg:hidden w-10 h-10 rounded-full flex items-center justify-center text-white hover:bg-white/5 transition-colors"
                 aria-label="Open menu"
@@ -226,6 +296,116 @@ function NavbarContent() {
           </div>
         </div>
       </motion.header>
+
+      {/* ═══════════ SEARCH OVERLAY ═══════════ */}
+      <AnimatePresence>
+        {searchOpen && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.25 }}
+            onClick={() => setSearchOpen(false)}
+            className="fixed inset-0 z-[80] bg-[#080906]/90 backdrop-blur-xl flex items-start justify-center pt-28 px-4 sm:px-8"
+          >
+            <motion.div
+              initial={{ opacity: 0, y: -20, scale: 0.98 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: -20, scale: 0.98 }}
+              transition={{ duration: 0.3, ease: [0.22, 1, 0.36, 1] }}
+              onClick={(e) => e.stopPropagation()}
+              className="w-full max-w-2xl bg-[#0F100D] border border-white/15 rounded-2xl p-6 shadow-2xl"
+            >
+              <form
+                onSubmit={handleSearchSubmit}
+                className="flex items-center gap-3 border-b border-white/15 pb-4"
+              >
+                <Search size={20} className="text-[#C9944A] shrink-0" />
+                <input
+                  ref={searchInputRef}
+                  type="text"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="Search rituals, sauna, cold plunge, massage..."
+                  className="flex-1 bg-transparent text-white placeholder-white/35 text-base outline-none"
+                />
+                {searchQuery && (
+                  <button
+                    type="button"
+                    onClick={() => setSearchQuery("")}
+                    className="text-xs uppercase tracking-widest text-white/40 hover:text-white"
+                  >
+                    Clear
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setSearchOpen(false)}
+                  aria-label="Close search"
+                  className="w-9 h-9 rounded-full border border-white/15 flex items-center justify-center text-white/60 hover:text-white"
+                >
+                  <X size={16} />
+                </button>
+              </form>
+
+              <div className="mt-5 max-h-80 overflow-y-auto space-y-2">
+                {loadingServices ? (
+                  <div className="py-10 flex items-center justify-center gap-2 text-xs text-white/50">
+                    <Loader2 size={16} className="animate-spin text-[#C9944A]" />
+                    <span>Loading rituals...</span>
+                  </div>
+                ) : filteredServices.length === 0 ? (
+                  <div className="py-10 text-center">
+                    <p className="text-white/50 text-sm mb-3">
+                      No matching rituals found for &ldquo;{searchQuery}&rdquo;.
+                    </p>
+                    <Link
+                      href="/services"
+                      onClick={() => setSearchOpen(false)}
+                      className="inline-flex items-center gap-2 px-5 py-2.5 rounded-full bg-[#C9944A] text-[#080906] text-[10px] uppercase tracking-widest font-bold"
+                    >
+                      View All Services <ArrowRight size={13} />
+                    </Link>
+                  </div>
+                ) : (
+                  filteredServices.slice(0, 8).map((svc, idx) => (
+                    <Link
+                      key={svc._id || svc.slug || idx}
+                      href={
+                        svc.slug
+                          ? `/services/${svc.slug}`
+                          : `/book?service=${encodeURIComponent(svc.title || "")}`
+                      }
+                      onClick={() => setSearchOpen(false)}
+                      className="flex items-center justify-between gap-4 p-3 rounded-xl bg-white/[0.02] hover:bg-white/[0.06] border border-white/5 hover:border-[#C9944A]/40 transition-colors"
+                    >
+                      <div className="min-w-0">
+                        <p className="text-white text-sm font-medium truncate">
+                          {svc.title}
+                        </p>
+                        <p className="text-[11px] text-white/45 flex items-center gap-2 mt-0.5">
+                          <span className="text-[#C9944A]">{svc.category}</span>
+                          {svc.duration && (
+                            <>
+                              <span>·</span>
+                              <span className="inline-flex items-center gap-1">
+                                <Clock size={10} /> {svc.duration}
+                              </span>
+                            </>
+                          )}
+                        </p>
+                      </div>
+                      <span className="font-mono text-xs text-[#C9944A] shrink-0">
+                        ${Number(svc.price || 0).toLocaleString()}
+                      </span>
+                    </Link>
+                  ))
+                )}
+              </div>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       {/* ═══════════ MOBILE MENU DRAWER ═══════════ */}
       <AnimatePresence>
@@ -260,6 +440,7 @@ function NavbarContent() {
                   </span>
                 </Link>
                 <button
+                  type="button"
                   onClick={() => setMobileMenuOpen(false)}
                   className="w-10 h-10 rounded-full border border-white/15 text-white/70 hover:text-white hover:border-white/30 flex items-center justify-center transition-colors"
                   aria-label="Close menu"
@@ -402,7 +583,6 @@ function NavbarContent() {
     </>
   );
 }
-
 
 export default function Navbar() {
   return (
